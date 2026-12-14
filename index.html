@@ -1,0 +1,1328 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover" />
+  <meta name="apple-mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+  <title>AuraClock 待機時鐘</title>
+  <style>
+    :root {
+      --bg: #07080c;
+      --surface: rgba(255, 255, 255, 0.055);
+      --surface-strong: rgba(20, 23, 34, 0.94);
+      --surface-hover: rgba(255, 255, 255, 0.11);
+      --border: rgba(255, 255, 255, 0.12);
+      --text: #f8fafc;
+      --muted: #94a3b8;
+      --accent: #38bdf8;
+      --accent-soft: rgba(56, 189, 248, 0.18);
+      --accent-glow: rgba(56, 189, 248, 0.35);
+    }
+    [data-theme="amber"] { --accent: #fbbf24; --accent-soft: rgba(251, 191, 36, 0.18); --accent-glow: rgba(251, 191, 36, 0.35); }
+    [data-theme="emerald"] { --accent: #34d399; --accent-soft: rgba(52, 211, 153, 0.18); --accent-glow: rgba(52, 211, 153, 0.35); }
+    [data-theme="rose"] { --accent: #fb7185; --accent-soft: rgba(251, 113, 133, 0.18); --accent-glow: rgba(251, 113, 133, 0.35); }
+    [data-theme="violet"] { --accent: #a78bfa; --accent-soft: rgba(167, 139, 250, 0.18); --accent-glow: rgba(167, 139, 250, 0.35); }
+    [data-oled="true"] { --bg: #000000; --surface: rgba(255, 255, 255, 0.03); --surface-strong: rgba(8, 8, 10, 0.96); }
+
+    * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; user-select: none; }
+    body {
+      margin: 0;
+      min-height: 100dvh;
+      background: radial-gradient(circle at 50% 18%, var(--accent-soft), var(--bg) 65%);
+      background-color: var(--bg);
+      color: var(--text);
+      font-family: -apple-system, BlinkMacSystemFont, "SF Pro Display", "Segoe UI", sans-serif;
+      display: flex;
+      flex-direction: column;
+      justify-content: space-between;
+      padding: calc(env(safe-area-inset-top, 12px) + 8px) 20px calc(env(safe-area-inset-bottom, 16px) + 8px);
+      transition: background 0.35s ease;
+      overflow-x: hidden;
+    }
+    body.alarm-flash { animation: alarmPulse 0.45s infinite alternate; }
+    @keyframes alarmPulse {
+      from { background-color: var(--bg); }
+      to { background-color: rgba(251, 113, 133, 0.35); }
+    }
+
+    /* 響鈴停止橫幅 */
+    .alarm-banner {
+      position: fixed;
+      top: calc(env(safe-area-inset-top, 12px) + 56px);
+      left: 50%;
+      transform: translateX(-50%) translateY(-20px);
+      background: #fb7185;
+      color: #050608;
+      padding: 10px 22px;
+      border-radius: 999px;
+      font-weight: 800;
+      font-size: 0.95rem;
+      display: flex;
+      align-items: center;
+      gap: 12px;
+      box-shadow: 0 12px 35px rgba(251, 113, 133, 0.55);
+      opacity: 0;
+      pointer-events: none;
+      transition: 0.25s ease;
+      z-index: 60;
+    }
+    .alarm-banner.show {
+      opacity: 1;
+      pointer-events: auto;
+      transform: translateX(-50%) translateY(0);
+    }
+    .alarm-banner button {
+      background: #050608;
+      color: #fff;
+      border: none;
+      padding: 5px 14px;
+      border-radius: 999px;
+      font-weight: 700;
+      cursor: pointer;
+    }
+
+    /* 頂部列 */
+    .header {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      max-width: 920px;
+      width: 100%;
+      margin: 0 auto;
+      z-index: 10;
+    }
+    .logo {
+      display: flex; align-items: center; gap: 10px;
+      font-weight: 800; letter-spacing: 0.12em; font-size: 0.95rem;
+    }
+    .logo-badge {
+      width: 10px; height: 10px; border-radius: 50%;
+      background: var(--accent);
+      box-shadow: 0 0 12px var(--accent);
+    }
+    .header-actions { display: flex; align-items: center; gap: 8px; }
+    .icon-btn {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      color: var(--text);
+      height: 36px;
+      padding: 0 13px;
+      border-radius: 999px;
+      font-size: 0.82rem;
+      font-weight: 600;
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      backdrop-filter: blur(12px);
+      cursor: pointer;
+    }
+    .icon-btn.active {
+      border-color: var(--accent);
+      color: var(--accent);
+      background: var(--accent-soft);
+    }
+
+    /* 設定抽屜遮罩與面板 */
+    .drawer-backdrop {
+      position: fixed; inset: 0;
+      background: rgba(0, 0, 0, 0.55);
+      backdrop-filter: blur(4px);
+      opacity: 0; pointer-events: none;
+      transition: opacity 0.25s ease;
+      z-index: 40;
+    }
+    .drawer-backdrop.open { opacity: 1; pointer-events: auto; }
+    .settings-drawer {
+      position: fixed;
+      top: calc(env(safe-area-inset-top, 12px) + 52px);
+      right: 16px;
+      width: min(350px, calc(100vw - 32px));
+      max-height: calc(100dvh - 80px);
+      overflow-y: auto;
+      background: var(--surface-strong);
+      border: 1px solid var(--border);
+      border-radius: 22px;
+      padding: 18px;
+      box-shadow: 0 20px 50px rgba(0, 0, 0, 0.7);
+      backdrop-filter: blur(20px);
+      transform: translateY(-10px) scale(0.97);
+      opacity: 0; pointer-events: none;
+      transition: 0.22s ease;
+      z-index: 50;
+    }
+    .settings-drawer.open {
+      transform: translateY(0) scale(1);
+      opacity: 1; pointer-events: auto;
+    }
+    .drawer-title {
+      font-size: 0.95rem; font-weight: 800; margin-bottom: 12px;
+      display: flex; justify-content: space-between; align-items: center;
+    }
+    .setting-row {
+      display: flex; justify-content: space-between; align-items: center;
+      padding: 10px 0;
+      border-bottom: 1px solid rgba(255,255,255,0.07);
+      font-size: 0.88rem;
+    }
+    .setting-row.col {
+      flex-direction: column;
+      align-items: stretch;
+      gap: 8px;
+    }
+    .setting-row:last-child { border-bottom: none; }
+    .setting-desc { font-size: 0.75rem; color: var(--muted); margin-top: 2px; }
+    .toggle {
+      width: 44px; height: 24px; border-radius: 999px;
+      background: rgba(255,255,255,0.16);
+      position: relative; cursor: pointer; transition: 0.2s;
+      border: none; flex-shrink: 0;
+    }
+    .toggle::after {
+      content: ""; position: absolute; top: 3px; left: 3px;
+      width: 18px; height: 18px; border-radius: 50%;
+      background: #fff; transition: 0.2s;
+    }
+    .toggle.on { background: var(--accent); }
+    .toggle.on::after { left: 23px; background: #050608; }
+
+    /* 音效選擇清單 */
+    .sound-list {
+      display: flex;
+      flex-direction: column;
+      gap: 6px;
+    }
+    .sound-item {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      background: rgba(255, 255, 255, 0.04);
+      border: 1px solid rgba(255, 255, 255, 0.08);
+      border-radius: 12px;
+      padding: 8px 10px;
+      cursor: pointer;
+      transition: 0.15s;
+    }
+    .sound-item.selected {
+      border-color: var(--accent);
+      background: var(--accent-soft);
+    }
+    .sound-info { display: flex; flex-direction: column; }
+    .sound-name { font-size: 0.84rem; font-weight: 700; }
+    .sound-tag { font-size: 0.72rem; color: var(--muted); }
+    .preview-mini {
+      background: rgba(255,255,255,0.12);
+      border: none;
+      color: var(--text);
+      padding: 4px 10px;
+      border-radius: 999px;
+      font-size: 0.75rem;
+      font-weight: 700;
+      cursor: pointer;
+    }
+
+    .swatches { display: flex; gap: 10px; }
+    .swatch {
+      width: 22px; height: 22px; border-radius: 50%;
+      border: 2px solid rgba(255,255,255,0.3);
+      cursor: pointer;
+    }
+
+    /* 主內容區 */
+    main {
+      flex: 1;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      width: 100%;
+      max-width: 920px;
+      margin: 0 auto;
+      padding: 10px 0;
+    }
+    .view { display: none; width: 100%; flex-direction: column; align-items: center; text-align: center; }
+    .view.active { display: flex; animation: fadeIn 0.25s ease; }
+    @keyframes fadeIn { from { opacity: 0; transform: translateY(6px); } to { opacity: 1; transform: translateY(0); } }
+
+    /* 1. 數位時鐘與下方資訊膠囊列 */
+    .date-chip {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      padding: 6px 18px;
+      border-radius: 999px;
+      font-size: clamp(0.92rem, 2.2vw, 1.2rem);
+      color: var(--muted);
+      margin-bottom: 14px;
+      letter-spacing: 0.05em;
+    }
+    .digital-row { display: flex; align-items: baseline; justify-content: center; }
+    .ampm-tag {
+      font-size: clamp(1rem, 2.5vw, 1.5rem);
+      font-weight: 700;
+      color: var(--accent);
+      margin-right: 10px;
+    }
+    .big-digits {
+      font-size: clamp(4.6rem, 17.5vw, 11.5rem);
+      font-weight: 800;
+      letter-spacing: -0.04em;
+      line-height: 0.95;
+      font-variant-numeric: tabular-nums;
+      text-shadow: 0 0 45px var(--accent-glow);
+    }
+    .sec-digits {
+      font-size: clamp(1.5rem, 4.2vw, 2.8rem);
+      font-weight: 700;
+      color: var(--accent);
+      margin-left: 8px;
+      font-variant-numeric: tabular-nums;
+    }
+
+    .status-strip {
+      display: flex;
+      flex-wrap: wrap;
+      justify-content: center;
+      gap: 10px;
+      margin-top: 24px;
+      max-width: 720px;
+      width: 100%;
+    }
+    .stat-pill {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: 14px;
+      padding: 8px 14px;
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      font-size: 0.84rem;
+      backdrop-filter: blur(10px);
+    }
+    .stat-label { color: var(--muted); }
+    .stat-val { color: var(--text); font-weight: 700; font-variant-numeric: tabular-nums; }
+    .stat-accent { color: var(--accent); font-weight: 700; }
+
+    /* 2. 指針時鐘 */
+    .clock-face {
+      width: min(68vw, 330px);
+      height: min(68vw, 330px);
+      border-radius: 50%;
+      background: radial-gradient(circle at 50% 50%, rgba(255,255,255,0.06), rgba(255,255,255,0.01));
+      border: 2px solid var(--border);
+      box-shadow: 0 0 50px var(--accent-soft), inset 0 0 30px rgba(0,0,0,0.6);
+      position: relative;
+    }
+    .tick {
+      position: absolute; top: 8px; left: 50%;
+      width: 2px; height: 10px;
+      background: var(--muted);
+      transform-origin: 50% calc(min(34vw, 165px) - 8px);
+    }
+    .tick.major { width: 3px; height: 15px; background: var(--text); }
+    .needle { position: absolute; bottom: 50%; left: 50%; transform-origin: bottom center; border-radius: 99px; }
+    .needle.h { width: 7px; height: 26%; background: var(--text); margin-left: -3.5px; }
+    .needle.m { width: 5px; height: 37%; background: var(--text); margin-left: -2.5px; }
+    .needle.s { width: 2px; height: 43%; background: var(--accent); margin-left: -1px; box-shadow: 0 0 10px var(--accent); }
+    .pivot {
+      position: absolute; top: 50%; left: 50%;
+      width: 14px; height: 14px; border-radius: 50%;
+      background: var(--accent);
+      border: 3px solid var(--bg);
+      transform: translate(-50%, -50%);
+    }
+
+    /* 3. 計時中心 */
+    .seg-bar {
+      display: inline-flex;
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: 999px;
+      padding: 4px;
+      margin-bottom: 16px;
+    }
+    .seg-bar button {
+      background: transparent;
+      border: none;
+      color: var(--muted);
+      padding: 8px 16px;
+      border-radius: 999px;
+      font-size: 0.88rem;
+      font-weight: 700;
+      cursor: pointer;
+    }
+    .seg-bar button.active {
+      background: var(--accent);
+      color: #050608;
+      box-shadow: 0 2px 12px var(--accent-glow);
+    }
+
+    .ring-wrap {
+      position: relative;
+      width: min(62vw, 255px);
+      height: min(62vw, 255px);
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      margin: 2px auto 14px;
+    }
+    .ring-wrap svg { position: absolute; inset: 0; width: 100%; height: 100%; transform: rotate(-90deg); }
+    .ring-bg { fill: none; stroke: var(--surface-hover); stroke-width: 8; }
+    .ring-fg {
+      fill: none; stroke: var(--accent); stroke-width: 8;
+      stroke-linecap: round;
+      transition: stroke-dashoffset 0.3s linear;
+      filter: drop-shadow(0 0 8px var(--accent-glow));
+    }
+    .ring-time { font-size: clamp(2.2rem, 7.5vw, 3.4rem); font-weight: 800; font-variant-numeric: tabular-nums; }
+    .ring-sub { font-size: 0.82rem; color: var(--muted); margin-top: 4px; }
+
+    .sw-time {
+      font-size: clamp(3.3rem, 12.5vw, 6.4rem);
+      font-weight: 800;
+      font-variant-numeric: tabular-nums;
+      text-shadow: 0 0 32px var(--accent-glow);
+      margin: 8px 0 14px;
+    }
+    .sw-ms { font-size: 0.45em; color: var(--accent); }
+    .lap-list {
+      width: 100%; max-width: 420px; max-height: 140px; overflow-y: auto;
+      margin: 14px auto 0;
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: 16px;
+      padding: 6px 14px;
+    }
+    .lap-item {
+      display: flex; justify-content: space-between;
+      padding: 7px 0;
+      border-bottom: 1px solid rgba(255,255,255,0.06);
+      font-size: 0.88rem;
+      font-variant-numeric: tabular-nums;
+    }
+    .lap-item:last-child { border-bottom: none; }
+
+    .presets { display: flex; flex-wrap: wrap; justify-content: center; gap: 8px; margin-bottom: 12px; }
+    .pill-btn {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      color: var(--text);
+      padding: 6px 13px;
+      border-radius: 999px;
+      font-size: 0.82rem;
+      font-weight: 600;
+      cursor: pointer;
+    }
+
+    /* 客製化微縮上下箭頭數字輸入框 */
+    .time-inputs { display: flex; align-items: center; justify-content: center; gap: 8px; margin-bottom: 16px; flex-wrap: wrap; }
+    .num-spinner {
+      display: inline-flex;
+      align-items: center;
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: 12px;
+      padding: 2px 4px 2px 8px;
+      transition: border-color 0.2s, box-shadow 0.2s;
+    }
+    .num-spinner:focus-within {
+      border-color: var(--accent);
+      box-shadow: 0 0 0 2px var(--accent-soft);
+    }
+    /* 隱藏瀏覽器原生醜陋上下箭頭 */
+    .num-spinner input[type="number"]::-webkit-inner-spin-button,
+    .num-spinner input[type="number"]::-webkit-outer-spin-button {
+      -webkit-appearance: none;
+      margin: 0;
+    }
+    .num-spinner input[type="number"] {
+      -moz-appearance: textfield;
+      appearance: textfield;
+      width: 34px;
+      border: none;
+      background: transparent;
+      color: var(--text);
+      font-size: 1.05rem;
+      font-weight: 700;
+      text-align: center;
+      outline: none;
+      padding: 4px 0;
+      font-variant-numeric: tabular-nums;
+      user-select: text;
+    }
+    .spin-arrows {
+      display: flex;
+      flex-direction: column;
+      gap: 2px;
+      margin-left: 2px;
+    }
+    .spin-btn {
+      width: 18px;
+      height: 14px;
+      padding: 0;
+      border: none;
+      border-radius: 4px;
+      background: rgba(255, 255, 255, 0.08);
+      color: var(--muted);
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      cursor: pointer;
+      transition: background 0.15s, color 0.15s, transform 0.1s;
+    }
+    .spin-btn:hover {
+      background: var(--accent-soft);
+      color: var(--accent);
+    }
+    .spin-btn:active {
+      background: var(--accent);
+      color: #050608;
+      transform: scale(0.92);
+    }
+    .spin-btn svg {
+      width: 10px;
+      height: 10px;
+      stroke: currentColor;
+      stroke-width: 2.6;
+      fill: none;
+      stroke-linecap: round;
+      stroke-linejoin: round;
+    }
+    .time-inputs > span { color: var(--muted); font-size: 0.84rem; margin-right: 2px; }
+
+    .btn-group { display: flex; gap: 10px; justify-content: center; flex-wrap: wrap; }
+    .btn-main {
+      background: var(--accent);
+      color: #050608;
+      border: none;
+      padding: 11px 28px;
+      border-radius: 999px;
+      font-size: 0.98rem; font-weight: 800;
+      box-shadow: 0 4px 20px var(--accent-glow);
+      cursor: pointer;
+    }
+    .btn-ghost {
+      background: var(--surface);
+      color: var(--text);
+      border: 1px solid var(--border);
+      padding: 11px 20px;
+      border-radius: 999px;
+      font-size: 0.95rem; font-weight: 600;
+      cursor: pointer;
+    }
+
+    /* 4. 世界時鐘 */
+    .world-grid {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(170px, 1fr));
+      gap: 14px;
+      width: 100%;
+    }
+    .world-card {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: 20px;
+      padding: 18px;
+      text-align: left;
+    }
+    .world-city { font-size: 0.92rem; color: var(--muted); font-weight: 600; }
+    .world-val { font-size: 2rem; font-weight: 800; margin-top: 6px; font-variant-numeric: tabular-nums; }
+    .world-diff { font-size: 0.8rem; color: var(--accent); margin-top: 4px; }
+
+    /* 底部導覽列 */
+    .dock {
+      display: flex;
+      background: var(--surface);
+      border: 1px solid var(--border);
+      backdrop-filter: blur(16px);
+      padding: 6px;
+      border-radius: 999px;
+      max-width: 480px;
+      width: 100%;
+      margin: 0 auto;
+    }
+    .dock button {
+      flex: 1;
+      background: transparent;
+      border: none;
+      color: var(--muted);
+      padding: 10px 6px;
+      border-radius: 999px;
+      font-size: 0.9rem;
+      font-weight: 700;
+      cursor: pointer;
+    }
+    .dock button.active {
+      background: var(--surface-hover);
+      color: var(--text);
+      box-shadow: inset 0 0 0 1px var(--border);
+    }
+  </style>
+</head>
+<body data-theme="sky" data-oled="false">
+
+  <!-- 響鈴停止橫幅 -->
+  <div class="alarm-banner" id="alarmBanner">
+    <span>⏰ 時間到！</span>
+    <button onclick="stopAlarm()">停止響鈴</button>
+  </div>
+
+  <header class="header">
+    <div class="logo"><span class="logo-badge"></span>AURACLOCK</div>
+    <div class="header-actions">
+      <button class="icon-btn" id="wakeQuickBtn" onclick="toggleWakeLock()">☀️ 常亮：關</button>
+      <button class="icon-btn" onclick="toggleDrawer()">⚙️ 設定</button>
+    </div>
+  </header>
+
+  <!-- 右上角設定抽屜 -->
+  <div class="drawer-backdrop" id="drawerBackdrop" onclick="toggleDrawer()"></div>
+  <aside class="settings-drawer" id="settingsDrawer">
+    <div class="drawer-title">
+      <span>時鐘與音效設定</span>
+      <button class="pill-btn" onclick="toggleDrawer()">完成</button>
+    </div>
+
+    <div class="setting-row col">
+      <div style="display:flex;justify-content:space-between;align-items:center;">
+        <div>
+          <div>結束提示音效（共 5 款可選）</div>
+          <div class="setting-desc">可選刺激長鬧鐘或讀書專用輕柔音</div>
+        </div>
+        <button class="toggle on" id="togSound" onclick="toggleSound()"></button>
+      </div>
+      <div class="sound-list" id="soundList">
+        <div class="sound-item selected" data-sound="radar" onclick="selectSound('radar')">
+          <div class="sound-info">
+            <span class="sound-name">🔥 雷達警報（iPhone 經典急促長音）</span>
+            <span class="sound-tag">大聲刺激・連續響 4.5 秒</span>
+          </div>
+          <button class="preview-mini" onclick="event.stopPropagation(); previewSound('radar')">試聽</button>
+        </div>
+        <div class="sound-item" data-sound="sport" onclick="selectSound('sport')">
+          <div class="sound-info">
+            <span class="sound-name">⚡ 雙重蜂鳴（體育計時器長音）</span>
+            <span class="sound-tag">高穿透力・運動/比賽專用</span>
+          </div>
+          <button class="preview-mini" onclick="event.stopPropagation(); previewSound('sport')">試聽</button>
+        </div>
+        <div class="sound-item" data-sound="pulse" onclick="selectSound('pulse')">
+          <div class="sound-info">
+            <span class="sound-name">🚀 科幻脈衝（漸強能量長音）</span>
+            <span class="sound-tag">明確有感・科技鬧鈴</span>
+          </div>
+          <button class="preview-mini" onclick="event.stopPropagation(); previewSound('pulse')">試聽</button>
+        </div>
+        <div class="sound-item" data-sound="study" onclick="selectSound('study')">
+          <div class="sound-info">
+            <span class="sound-name">📖 書房木琴（讀書專用輕柔音）</span>
+            <span class="sound-tag">溫和不嚇人・適合安靜讀書</span>
+          </div>
+          <button class="preview-mini" onclick="event.stopPropagation(); previewSound('study')">試聽</button>
+        </div>
+        <div class="sound-item" data-sound="chime" onclick="selectSound('chime')">
+          <div class="sound-info">
+            <span class="sound-name">🎐 靜謐風鈴（極輕柔三和弦）</span>
+            <span class="sound-tag">低音量・夜間床頭專用</span>
+          </div>
+          <button class="preview-mini" onclick="event.stopPropagation(); previewSound('chime')">試聽</button>
+        </div>
+      </div>
+    </div>
+
+    <div class="setting-row">
+      <div>
+        <div>螢幕常亮模式</div>
+        <div class="setting-desc">防止 iPhone / iPad 自動鎖定休眠</div>
+      </div>
+      <button class="toggle" id="togWake" onclick="toggleWakeLock()"></button>
+    </div>
+
+    <div class="setting-row">
+      <div>
+        <div>OLED 純黑省電背景</div>
+        <div class="setting-desc">夜間床頭待機不刺眼</div>
+      </div>
+      <button class="toggle" id="togOled" onclick="toggleOLED()"></button>
+    </div>
+
+    <div class="setting-row">
+      <div>
+        <div>24 小時制顯示</div>
+        <div class="setting-desc">關閉則顯示 AM / PM 12 小時制</div>
+      </div>
+      <button class="toggle on" id="tog24h" onclick="toggle24H()"></button>
+    </div>
+
+    <div class="setting-row">
+      <div>
+        <div>顯示秒數</div>
+        <div class="setting-desc">極簡模式可隱藏右側秒數</div>
+      </div>
+      <button class="toggle on" id="togSec" onclick="toggleSec()"></button>
+    </div>
+
+    <div class="setting-row">
+      <div>主題光暈配色</div>
+      <div class="swatches">
+        <div class="swatch" style="background:#38bdf8" onclick="setTheme('sky')"></div>
+        <div class="swatch" style="background:#fbbf24" onclick="setTheme('amber')"></div>
+        <div class="swatch" style="background:#34d399" onclick="setTheme('emerald')"></div>
+        <div class="swatch" style="background:#fb7185" onclick="setTheme('rose')"></div>
+        <div class="swatch" style="background:#a78bfa" onclick="setTheme('violet')"></div>
+      </div>
+    </div>
+  </aside>
+
+  <main>
+    <!-- 1. 數位時鐘 -->
+    <section id="view-digital" class="view active">
+      <div class="date-chip" id="dateStr">載入中...</div>
+      <div class="digital-row">
+        <span class="ampm-tag" id="ampmTag" style="display:none">AM</span>
+        <span class="big-digits" id="digHM">00:00</span>
+        <span class="sec-digits" id="digS">00</span>
+      </div>
+
+      <div class="status-strip">
+        <div class="stat-pill">
+          <span class="stat-label">🌿 節氣</span>
+          <span class="stat-val" id="solarTermVal">大雪</span>
+        </div>
+        <div class="stat-pill">
+          <span class="stat-label">🎯 今日專注</span>
+          <span class="stat-accent" id="todayFocusVal">0 分鐘</span>
+        </div>
+        <div class="stat-pill">
+          <span class="stat-label">🏆 專注累計</span>
+          <span class="stat-val" id="totalFocusVal">0 分鐘</span>
+        </div>
+        <div class="stat-pill">
+          <span class="stat-label" id="battIcon">🔋 電量</span>
+          <span class="stat-val" id="battVal">偵測中...</span>
+        </div>
+      </div>
+    </section>
+
+    <!-- 2. 指針時鐘 -->
+    <section id="view-analog" class="view">
+      <div class="clock-face" id="clockFace">
+        <div class="needle h" id="nh"></div>
+        <div class="needle m" id="nm"></div>
+        <div class="needle s" id="ns"></div>
+        <div class="pivot"></div>
+      </div>
+      <div class="date-chip" style="margin-top:20px" id="analogDigital">00:00:00</div>
+    </section>
+
+    <!-- 3. 計時中心 -->
+    <section id="view-timer" class="view">
+      <div class="seg-bar">
+        <button id="seg-countdown" class="active" onclick="switchMode('countdown')">一般計時器</button>
+        <button id="seg-stopwatch" onclick="switchMode('stopwatch')">碼表正計時</button>
+        <button id="seg-pomodoro" onclick="switchMode('pomodoro')">番茄鐘</button>
+      </div>
+
+      <!-- 一般計時器（倒數） -->
+      <div id="mode-countdown" style="width:100%">
+        <div class="ring-wrap">
+          <svg viewBox="0 0 220 220">
+            <circle class="ring-bg" cx="110" cy="110" r="98"></circle>
+            <circle class="ring-fg" id="cdRing" cx="110" cy="110" r="98" stroke-dasharray="615.75" stroke-dashoffset="0"></circle>
+          </svg>
+          <div>
+            <div class="ring-time" id="cdText">05:00</div>
+            <div class="ring-sub">倒數計時</div>
+          </div>
+        </div>
+        <div class="presets">
+          <button class="pill-btn" onclick="setCountdown(60)">1 分</button>
+          <button class="pill-btn" onclick="setCountdown(180)">3 分</button>
+          <button class="pill-btn" onclick="setCountdown(300)">5 分</button>
+          <button class="pill-btn" onclick="setCountdown(600)">10 分</button>
+          <button class="pill-btn" onclick="setCountdown(900)">15 分</button>
+        </div>
+        <div class="time-inputs">
+          <div class="num-spinner">
+            <input type="number" id="cdH" min="0" max="99" value="0" aria-label="小時">
+            <div class="spin-arrows">
+              <button type="button" class="spin-btn" onmousedown="startStep('cdH', 1)" onmouseup="stopStep()" onmouseleave="stopStep()" ontouchstart="event.preventDefault(); startStep('cdH', 1)" ontouchend="stopStep()" aria-label="增加小時">
+                <svg viewBox="0 0 12 12"><polyline points="2.5 7.5 6 4 9.5 7.5"></polyline></svg>
+              </button>
+              <button type="button" class="spin-btn" onmousedown="startStep('cdH', -1)" onmouseup="stopStep()" onmouseleave="stopStep()" ontouchstart="event.preventDefault(); startStep('cdH', -1)" ontouchend="stopStep()" aria-label="減少小時">
+                <svg viewBox="0 0 12 12"><polyline points="2.5 4.5 6 8 9.5 4.5"></polyline></svg>
+              </button>
+            </div>
+          </div>
+          <span>時</span>
+
+          <div class="num-spinner">
+            <input type="number" id="cdM" min="0" max="59" value="5" aria-label="分鐘">
+            <div class="spin-arrows">
+              <button type="button" class="spin-btn" onmousedown="startStep('cdM', 1)" onmouseup="stopStep()" onmouseleave="stopStep()" ontouchstart="event.preventDefault(); startStep('cdM', 1)" ontouchend="stopStep()" aria-label="增加分鐘">
+                <svg viewBox="0 0 12 12"><polyline points="2.5 7.5 6 4 9.5 7.5"></polyline></svg>
+              </button>
+              <button type="button" class="spin-btn" onmousedown="startStep('cdM', -1)" onmouseup="stopStep()" onmouseleave="stopStep()" ontouchstart="event.preventDefault(); startStep('cdM', -1)" ontouchend="stopStep()" aria-label="減少分鐘">
+                <svg viewBox="0 0 12 12"><polyline points="2.5 4.5 6 8 9.5 4.5"></polyline></svg>
+              </button>
+            </div>
+          </div>
+          <span>分</span>
+
+          <div class="num-spinner">
+            <input type="number" id="cdS" min="0" max="59" value="0" aria-label="秒">
+            <div class="spin-arrows">
+              <button type="button" class="spin-btn" onmousedown="startStep('cdS', 1)" onmouseup="stopStep()" onmouseleave="stopStep()" ontouchstart="event.preventDefault(); startStep('cdS', 1)" ontouchend="stopStep()" aria-label="增加秒數">
+                <svg viewBox="0 0 12 12"><polyline points="2.5 7.5 6 4 9.5 7.5"></polyline></svg>
+              </button>
+              <button type="button" class="spin-btn" onmousedown="startStep('cdS', -1)" onmouseup="stopStep()" onmouseleave="stopStep()" ontouchstart="event.preventDefault(); startStep('cdS', -1)" ontouchend="stopStep()" aria-label="減少秒數">
+                <svg viewBox="0 0 12 12"><polyline points="2.5 4.5 6 8 9.5 4.5"></polyline></svg>
+              </button>
+            </div>
+          </div>
+          <span>秒</span>
+
+          <button class="pill-btn" onclick="applyCustomCountdown()">設定</button>
+        </div>
+        <div class="btn-group">
+          <button class="btn-main" id="cdBtn" onclick="toggleCountdown()">開始</button>
+          <button class="btn-ghost" onclick="resetCountdown()">重設</button>
+        </div>
+      </div>
+
+      <!-- 碼表（正計時） -->
+      <div id="mode-stopwatch" style="display:none; width:100%">
+        <div class="sw-time" id="swText">00:00<span class="sw-ms">.00</span></div>
+        <div class="btn-group">
+          <button class="btn-main" id="swBtn" onclick="toggleStopwatch()">開始正計時</button>
+          <button class="btn-ghost" id="swLapBtn" onclick="lapOrResetStopwatch()">重設</button>
+        </div>
+        <div class="lap-list" id="lapList" style="display:none"></div>
+      </div>
+
+      <!-- 番茄鐘 -->
+      <div id="mode-pomodoro" style="display:none; width:100%">
+        <div class="ring-wrap">
+          <svg viewBox="0 0 220 220">
+            <circle class="ring-bg" cx="110" cy="110" r="98"></circle>
+            <circle class="ring-fg" id="pomoRing" cx="110" cy="110" r="98" stroke-dasharray="615.75" stroke-dashoffset="0"></circle>
+          </svg>
+          <div>
+            <div class="ring-time" id="pomoText">25:00</div>
+            <div class="ring-sub" id="pomoLabel">專注時間（完成自動累加）</div>
+          </div>
+        </div>
+        <div class="btn-group">
+          <button class="btn-main" id="pomoBtn" onclick="togglePomo()">開始專注</button>
+          <button class="btn-ghost" onclick="resetPomo()">重設</button>
+          <button class="btn-ghost" onclick="switchPomoStage()">切換休息</button>
+        </div>
+      </div>
+    </section>
+
+    <!-- 4. 世界時鐘 -->
+    <section id="view-world" class="view">
+      <div class="world-grid" id="worldGrid"></div>
+    </section>
+  </main>
+
+  <nav class="dock">
+    <button class="active" onclick="switchView('digital', this)">數位</button>
+    <button onclick="switchView('analog', this)">指針</button>
+    <button onclick="switchView('timer', this)">計時 / 碼表</button>
+    <button onclick="switchView('world', this)">世界</button>
+  </nav>
+
+  <script>
+    const state = {
+      use24h: true,
+      showSec: true,
+      soundOn: true,
+      soundType: localStorage.getItem('aura_sound_type') || 'radar',
+      oled: false,
+      wakeLock: null
+    };
+
+    // 客製化微縮上下箭頭加減與長按連發邏輯
+    let stepTimeout = null;
+    let stepInterval = null;
+
+    function stepValue(inputId, delta) {
+      const el = document.getElementById(inputId);
+      const min = parseInt(el.min, 10) || 0;
+      const max = parseInt(el.max, 10) || 59;
+      let val = parseInt(el.value, 10);
+      if (isNaN(val)) val = 0;
+      val += delta;
+      if (val > max) val = min;
+      if (val < min) val = max;
+      el.value = val;
+    }
+
+    function startStep(inputId, delta) {
+      stopStep();
+      stepValue(inputId, delta);
+      stepTimeout = setTimeout(() => {
+        stepInterval = setInterval(() => stepValue(inputId, delta), 85);
+      }, 380);
+    }
+
+    function stopStep() {
+      clearTimeout(stepTimeout);
+      clearInterval(stepInterval);
+      stepTimeout = null;
+      stepInterval = null;
+    }
+
+    // 初始化選中的音效樣式
+    function syncSoundSelectionUI() {
+      document.querySelectorAll('.sound-item').forEach(el => {
+        el.classList.toggle('selected', el.getAttribute('data-sound') === state.soundType);
+      });
+    }
+    syncSoundSelectionUI();
+
+    function selectSound(type) {
+      state.soundType = type;
+      localStorage.setItem('aura_sound_type', type);
+      syncSoundSelectionUI();
+      previewSound(type);
+    }
+
+    // 多款離線音效引擎
+    let activeAudioCtx = null;
+    let alarmStopTimer = null;
+
+    function stopAlarm() {
+      if (activeAudioCtx) {
+        try { activeAudioCtx.close(); } catch (e) {}
+        activeAudioCtx = null;
+      }
+      clearTimeout(alarmStopTimer);
+      document.body.classList.remove('alarm-flash');
+      document.getElementById('alarmBanner').classList.remove('show');
+    }
+
+    function playSoundEngine(type, isPreview = false) {
+      stopAlarm();
+      if (!isPreview) {
+        document.body.classList.add('alarm-flash');
+        document.getElementById('alarmBanner').classList.add('show');
+      }
+      if (!state.soundOn && !isPreview) {
+        alarmStopTimer = setTimeout(stopAlarm, 3000);
+        return;
+      }
+
+      try {
+        const ctx = new (window.AudioContext || window.webkitAudioContext)();
+        activeAudioCtx = ctx;
+        const now = ctx.currentTime;
+        const rounds = isPreview ? 1 : 4;
+
+        if (type === 'radar') {
+          for (let r = 0; r < rounds; r++) {
+            const base = now + r * 1.15;
+            [0, 0.13, 0.26, 0.45, 0.58, 0.71].forEach(offset => {
+              const osc = ctx.createOscillator();
+              const gain = ctx.createGain();
+              osc.type = 'sawtooth';
+              osc.frequency.setValueAtTime(1480, base + offset);
+              gain.gain.setValueAtTime(0.45, base + offset);
+              gain.gain.exponentialRampToValueAtTime(0.001, base + offset + 0.1);
+              osc.connect(gain); gain.connect(ctx.destination);
+              osc.start(base + offset);
+              osc.stop(base + offset + 0.11);
+            });
+          }
+        } else if (type === 'sport') {
+          for (let r = 0; r < rounds; r++) {
+            const base = now + r * 1.1;
+            [0, 0.32].forEach(offset => {
+              const osc = ctx.createOscillator();
+              const gain = ctx.createGain();
+              osc.type = 'square';
+              osc.frequency.setValueAtTime(1046.5, base + offset);
+              gain.gain.setValueAtTime(0.42, base + offset);
+              gain.gain.setValueAtTime(0.42, base + offset + 0.2);
+              gain.gain.exponentialRampToValueAtTime(0.001, base + offset + 0.26);
+              osc.connect(gain); gain.connect(ctx.destination);
+              osc.start(base + offset);
+              osc.stop(base + offset + 0.27);
+            });
+          }
+        } else if (type === 'pulse') {
+          for (let r = 0; r < rounds; r++) {
+            const base = now + r * 1.05;
+            const osc = ctx.createOscillator();
+            const gain = ctx.createGain();
+            osc.type = 'triangle';
+            osc.frequency.setValueAtTime(440, base);
+            osc.frequency.exponentialRampToValueAtTime(1320, base + 0.75);
+            gain.gain.setValueAtTime(0.05, base);
+            gain.gain.linearRampToValueAtTime(0.48, base + 0.65);
+            gain.gain.exponentialRampToValueAtTime(0.001, base + 0.9);
+            osc.connect(gain); gain.connect(ctx.destination);
+            osc.start(base);
+            osc.stop(base + 0.92);
+          }
+        } else if (type === 'study') {
+          const studyRounds = isPreview ? 1 : 2;
+          for (let r = 0; r < studyRounds; r++) {
+            const base = now + r * 1.3;
+            [392.0, 523.25].forEach((freq, i) => {
+              const osc = ctx.createOscillator();
+              const gain = ctx.createGain();
+              osc.type = 'sine';
+              osc.frequency.setValueAtTime(freq, base + i * 0.28);
+              gain.gain.setValueAtTime(0.001, base + i * 0.28);
+              gain.gain.linearRampToValueAtTime(0.14, base + i * 0.28 + 0.03);
+              gain.gain.exponentialRampToValueAtTime(0.0008, base + i * 0.28 + 0.75);
+              osc.connect(gain); gain.connect(ctx.destination);
+              osc.start(base + i * 0.28);
+              osc.stop(base + i * 0.28 + 0.8);
+            });
+          }
+        } else {
+          [523.25, 659.25, 783.99].forEach((freq, i) => {
+            const osc = ctx.createOscillator();
+            const gain = ctx.createGain();
+            osc.type = 'sine';
+            osc.frequency.setValueAtTime(freq, now + i * 0.22);
+            gain.gain.setValueAtTime(0.001, now + i * 0.22);
+            gain.gain.linearRampToValueAtTime(0.1, now + i * 0.22 + 0.04);
+            gain.gain.exponentialRampToValueAtTime(0.0008, now + i * 0.22 + 1.2);
+            osc.connect(gain); gain.connect(ctx.destination);
+            osc.start(now + i * 0.22);
+            osc.stop(now + i * 0.22 + 1.25);
+          });
+        }
+
+        alarmStopTimer = setTimeout(stopAlarm, isPreview ? 1500 : 4800);
+      } catch (e) {}
+    }
+
+    function previewSound(type) { playSoundEngine(type, true); }
+    function triggerEndAlarm() { playSoundEngine(state.soundType, false); }
+
+    // 指針刻度生成
+    const face = document.getElementById('clockFace');
+    for (let i = 0; i < 60; i++) {
+      const t = document.createElement('div');
+      t.className = i % 5 === 0 ? 'tick major' : 'tick';
+      t.style.transform = `translateX(-50%) rotate(${i * 6}deg)`;
+      face.appendChild(t);
+    }
+
+    function toggleDrawer() {
+      document.getElementById('settingsDrawer').classList.toggle('open');
+      document.getElementById('drawerBackdrop').classList.toggle('open');
+    }
+
+    function setTheme(t) { document.body.setAttribute('data-theme', t); }
+    function toggleOLED() {
+      state.oled = !state.oled;
+      document.body.setAttribute('data-oled', String(state.oled));
+      document.getElementById('togOled').classList.toggle('on', state.oled);
+    }
+    function toggle24H() {
+      state.use24h = !state.use24h;
+      document.getElementById('tog24h').classList.toggle('on', state.use24h);
+      tickClock();
+    }
+    function toggleSec() {
+      state.showSec = !state.showSec;
+      document.getElementById('togSec').classList.toggle('on', state.showSec);
+      document.getElementById('digS').style.display = state.showSec ? 'inline' : 'none';
+    }
+    function toggleSound() {
+      state.soundOn = !state.soundOn;
+      document.getElementById('togSound').classList.toggle('on', state.soundOn);
+    }
+
+    async function toggleWakeLock() {
+      const btnQuick = document.getElementById('wakeQuickBtn');
+      const togWake = document.getElementById('togWake');
+      if (!state.wakeLock) {
+        try {
+          if ('wakeLock' in navigator) {
+            state.wakeLock = await navigator.wakeLock.request('screen');
+            state.wakeLock.addEventListener('release', () => {
+              state.wakeLock = null;
+              btnQuick.textContent = '☀️ 常亮：關';
+              btnQuick.classList.remove('active');
+              togWake.classList.remove('on');
+            });
+          } else {
+            state.wakeLock = { active: true };
+          }
+          btnQuick.textContent = '☀️ 常亮：開';
+          btnQuick.classList.add('active');
+          togWake.classList.add('on');
+        } catch (e) {}
+      } else {
+        if (state.wakeLock.release) await state.wakeLock.release();
+        state.wakeLock = null;
+        btnQuick.textContent = '☀️ 常亮：關';
+        btnQuick.classList.remove('active');
+        togWake.classList.remove('on');
+      }
+    }
+
+    // 24 節氣計算
+    function getSolarTerm(date) {
+      const terms = [
+        [1,6,'小寒'],[1,20,'大寒'],[2,4,'立春'],[2,19,'雨水'],[3,6,'驚蟄'],[3,21,'春分'],
+        [4,5,'清明'],[4,20,'穀雨'],[5,6,'立夏'],[5,21,'小滿'],[6,6,'芒種'],[6,21,'夏至'],
+        [7,7,'小暑'],[7,23,'大暑'],[8,8,'立秋'],[8,23,'處暑'],[9,8,'白露'],[9,23,'秋分'],
+        [10,8,'寒露'],[10,23,'霜降'],[11,7,'立冬'],[11,22,'小雪'],[12,7,'大雪'],[12,22,'冬至']
+      ];
+      const m = date.getMonth() + 1, d = date.getDate();
+      let current = '冬至';
+      for (let i = 0; i < terms.length; i++) {
+        if (m > terms[i][0] || (m === terms[i][0] && d >= terms[i][1])) current = terms[i][2];
+      }
+      return current;
+    }
+
+    // 專注統計
+    function loadFocusStats() {
+      const todayKey = new Date().toISOString().slice(0, 10);
+      const savedDate = localStorage.getItem('aura_focus_date');
+      let todayMin = parseInt(localStorage.getItem('aura_focus_today') || '0', 10);
+      if (savedDate !== todayKey) {
+        todayMin = 0;
+        localStorage.setItem('aura_focus_date', todayKey);
+        localStorage.setItem('aura_focus_today', '0');
+      }
+      const totalMin = parseInt(localStorage.getItem('aura_focus_total') || '0', 10);
+      document.getElementById('todayFocusVal').textContent = `${todayMin} 分鐘`;
+      document.getElementById('totalFocusVal').textContent = `${totalMin} 分鐘`;
+    }
+    function addFocusMinutes(mins) {
+      const todayKey = new Date().toISOString().slice(0, 10);
+      const todayMin = parseInt(localStorage.getItem('aura_focus_today') || '0', 10) + mins;
+      const totalMin = parseInt(localStorage.getItem('aura_focus_total') || '0', 10) + mins;
+      localStorage.setItem('aura_focus_date', todayKey);
+      localStorage.setItem('aura_focus_today', String(todayMin));
+      localStorage.setItem('aura_focus_total', String(totalMin));
+      loadFocusStats();
+    }
+    loadFocusStats();
+
+    // 電量偵測
+    function initBattery() {
+      const iconEl = document.getElementById('battIcon');
+      const valEl = document.getElementById('battVal');
+      if ('getBattery' in navigator) {
+        navigator.getBattery().then(batt => {
+          const updateBatt = () => {
+            const pct = Math.round(batt.level * 100);
+            iconEl.textContent = batt.charging ? '⚡ 充電中' : '🔋 電量';
+            valEl.textContent = batt.charging ? `${pct}%（電源已連接）` : `${pct}%（使用電池）`;
+          };
+          updateBatt();
+          batt.addEventListener('levelchange', updateBatt);
+          batt.addEventListener('chargingchange', updateBatt);
+        }).catch(() => { valEl.textContent = '待機供電中'; });
+      } else {
+        valEl.textContent = '待機供電中';
+      }
+    }
+    initBattery();
+
+    // 主時鐘
+    const zones = [
+      { city: '台北 Taipei', tz: 'Asia/Taipei', diff: '本地時間' },
+      { city: '東京 Tokyo', tz: 'Asia/Tokyo', diff: '+1 小時' },
+      { city: '倫敦 London', tz: 'Europe/London', diff: '-8 小時' },
+      { city: '紐約 New York', tz: 'America/New_York', diff: '-13 小時' }
+    ];
+
+    function tickClock() {
+      const now = new Date();
+      const pad = n => String(n).padStart(2, '0');
+      const h24 = now.getHours(), m = now.getMinutes(), s = now.getSeconds();
+
+      const ampmEl = document.getElementById('ampmTag');
+      let displayH = h24;
+      if (!state.use24h) {
+        ampmEl.style.display = 'inline';
+        ampmEl.textContent = h24 >= 12 ? 'PM' : 'AM';
+        displayH = h24 % 12 || 12;
+      } else {
+        ampmEl.style.display = 'none';
+      }
+
+      document.getElementById('digHM').textContent = `${pad(displayH)}:${pad(m)}`;
+      document.getElementById('digS').textContent = pad(s);
+      document.getElementById('analogDigital').textContent = `${pad(h24)}:${pad(m)}:${pad(s)}`;
+
+      const days = ['星期日','星期一','星期二','星期三','星期四','星期五','星期六'];
+      document.getElementById('dateStr').textContent =
+        `${now.getFullYear()} 年 ${now.getMonth()+1} 月 ${now.getDate()} 日 ・ ${days[now.getDay()]}`;
+      document.getElementById('solarTermVal').textContent = getSolarTerm(now);
+
+      document.getElementById('nh').style.transform = `rotate(${(h24 % 12) * 30 + m * 0.5}deg)`;
+      document.getElementById('nm').style.transform = `rotate(${m * 6}deg)`;
+      document.getElementById('ns').style.transform = `rotate(${s * 6}deg)`;
+
+      document.getElementById('worldGrid').innerHTML = zones.map(z => {
+        const str = now.toLocaleTimeString('zh-TW', { timeZone: z.tz, hour12: false, hour: '2-digit', minute: '2-digit' });
+        return `<div class="world-card"><div class="world-city">${z.city}</div><div class="world-val">${str}</div><div class="world-diff">${z.diff}</div></div>`;
+      }).join('');
+    }
+    setInterval(tickClock, 1000);
+    tickClock();
+
+    function switchView(id, btn) {
+      document.querySelectorAll('.view').forEach(v => v.classList.remove('active'));
+      document.querySelectorAll('.dock button').forEach(b => b.classList.remove('active'));
+      document.getElementById('view-' + id).classList.add('active');
+      btn.classList.add('active');
+    }
+
+    function switchMode(m) {
+      ['countdown', 'stopwatch', 'pomodoro'].forEach(k => {
+        document.getElementById('mode-' + k).style.display = k === m ? 'block' : 'none';
+        document.getElementById('seg-' + k).classList.toggle('active', k === m);
+      });
+    }
+
+    const CIRC = 615.75;
+    function fmtSec(sec) {
+      const h = Math.floor(sec / 3600);
+      const m = Math.floor((sec % 3600) / 60);
+      const s = sec % 60;
+      const pad = n => String(n).padStart(2, '0');
+      return h > 0 ? `${pad(h)}:${pad(m)}:${pad(s)}` : `${pad(m)}:${pad(s)}`;
+    }
+
+    // 一般計時器
+    let cdTotal = 300, cdLeft = 300, cdInt = null;
+    function renderCd() {
+      document.getElementById('cdText').textContent = fmtSec(cdLeft);
+      document.getElementById('cdRing').style.strokeDashoffset = CIRC * (cdTotal > 0 ? (1 - cdLeft / cdTotal) : 0);
+    }
+    function setCountdown(sec) {
+      clearInterval(cdInt); cdInt = null;
+      document.getElementById('cdBtn').textContent = '開始';
+      cdTotal = sec; cdLeft = sec;
+      document.getElementById('cdH').value = Math.floor(sec / 3600);
+      document.getElementById('cdM').value = Math.floor((sec % 3600) / 60);
+      document.getElementById('cdS').value = sec % 60;
+      renderCd();
+    }
+    function applyCustomCountdown() {
+      const h = Math.max(0, parseInt(document.getElementById('cdH').value) || 0);
+      const m = Math.max(0, parseInt(document.getElementById('cdM').value) || 0);
+      const s = Math.max(0, parseInt(document.getElementById('cdS').value) || 0);
+      const total = h * 3600 + m * 60 + s;
+      if (total > 0) setCountdown(total);
+    }
+    function toggleCountdown() {
+      if (cdInt) {
+        clearInterval(cdInt); cdInt = null;
+        document.getElementById('cdBtn').textContent = '繼續';
+      } else {
+        if (cdLeft <= 0) cdLeft = cdTotal;
+        document.getElementById('cdBtn').textContent = '暫停';
+        cdInt = setInterval(() => {
+          cdLeft--;
+          renderCd();
+          if (cdLeft <= 0) {
+            clearInterval(cdInt); cdInt = null;
+            document.getElementById('cdBtn').textContent = '開始';
+            triggerEndAlarm();
+          }
+        }, 1000);
+      }
+    }
+    function resetCountdown() {
+      clearInterval(cdInt); cdInt = null;
+      cdLeft = cdTotal;
+      document.getElementById('cdBtn').textContent = '開始';
+      renderCd();
+    }
+
+    // 碼表（正計時）
+    let swElapsed = 0, swStart = 0, swRaf = null, laps = [];
+    function fmtMs(ms) {
+      const totalSec = Math.floor(ms / 1000);
+      const m = Math.floor(totalSec / 60);
+      const s = totalSec % 60;
+      const cs = Math.floor((ms % 1000) / 10);
+      const pad = n => String(n).padStart(2, '0');
+      return `${pad(m)}:${pad(s)}<span class="sw-ms">.${pad(cs)}</span>`;
+    }
+    function loopSw() {
+      const cur = swElapsed + (performance.now() - swStart);
+      document.getElementById('swText').innerHTML = fmtMs(cur);
+      swRaf = requestAnimationFrame(loopSw);
+    }
+    function toggleStopwatch() {
+      if (swRaf) {
+        cancelAnimationFrame(swRaf); swRaf = null;
+        swElapsed += performance.now() - swStart;
+        document.getElementById('swBtn').textContent = '繼續';
+        document.getElementById('swLapBtn').textContent = '重設';
+      } else {
+        swStart = performance.now();
+        document.getElementById('swBtn').textContent = '暫停';
+        document.getElementById('swLapBtn').textContent = '分圈';
+        swRaf = requestAnimationFrame(loopSw);
+      }
+    }
+    function lapOrResetStopwatch() {
+      if (swRaf) {
+        const cur = swElapsed + (performance.now() - swStart);
+        laps.unshift(cur);
+        const box = document.getElementById('lapList');
+        box.style.display = 'block';
+        box.innerHTML = laps.map((t, idx) =>
+          `<div class="lap-item"><span>第 ${laps.length - idx} 圈</span><span>${fmtMs(t).replace(/<[^>]+>/g,'')}</span></div>`
+        ).join('');
+      } else {
+        swElapsed = 0; laps = [];
+        document.getElementById('swText').innerHTML = fmtMs(0);
+        document.getElementById('lapList').style.display = 'none';
+      }
+    }
+
+    // 番茄鐘
+    let pBreak = false, pTotal = 1500, pLeft = 1500, pInt = null;
+    function renderPomo() {
+      document.getElementById('pomoText').textContent = fmtSec(pLeft);
+      document.getElementById('pomoRing').style.strokeDashoffset = CIRC * (1 - pLeft / pTotal);
+    }
+    function togglePomo() {
+      if (pInt) {
+        clearInterval(pInt); pInt = null;
+        document.getElementById('pomoBtn').textContent = '繼續';
+      } else {
+        document.getElementById('pomoBtn').textContent = '暫停';
+        pInt = setInterval(() => {
+          pLeft--;
+          renderPomo();
+          if (pLeft <= 0) {
+            clearInterval(pInt); pInt = null;
+            document.getElementById('pomoBtn').textContent = '開始專注';
+            if (!pBreak) addFocusMinutes(25);
+            triggerEndAlarm();
+          }
+        }, 1000);
+      }
+    }
+    function resetPomo() {
+      clearInterval(pInt); pInt = null;
+      pTotal = pBreak ? 300 : 1500;
+      pLeft = pTotal;
+      document.getElementById('pomoBtn').textContent = pBreak ? '開始休息' : '開始專注';
+      renderPomo();
+    }
+    function switchPomoStage() {
+      pBreak = !pBreak;
+      document.getElementById('pomoLabel').textContent = pBreak ? '短暫休息（5 分鐘）' : '專注時間（完成自動累加）';
+      resetPomo();
+    }
+  </script>
+</body>
+</html>
